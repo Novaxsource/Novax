@@ -1,0 +1,622 @@
+--[[
+
+    SimpleUI - a lightweight custom UI library for Roblox
+    Put this in a ModuleScript (e.g. ReplicatedStorage.SimpleUI), then require it
+    from a LocalScript and call the methods below to build your menu.
+
+    Example (see Example.lua):
+        local SimpleUI = require(game.ReplicatedStorage.SimpleUI)
+        local Window = SimpleUI.new("My Game")
+        Window:Button("Click me", function() print("clicked!") end)
+
+]]
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+
+local UILib = {}
+UILib.__index = UILib
+
+-- ====== Theme (change these colors to restyle everything) ======
+local THEME = {
+	Background = Color3.fromRGB(30, 30, 35),
+	Header = Color3.fromRGB(40, 40, 48),
+	Accent = Color3.fromRGB(90, 120, 255),
+	Text = Color3.fromRGB(235, 235, 240),
+	SubText = Color3.fromRGB(160, 160, 170),
+	Element = Color3.fromRGB(45, 45, 52),
+	SwitchOff = Color3.fromRGB(70, 70, 78),
+}
+
+-- ====== Helpers ======
+local function createCorner(parent, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius or 8)
+	corner.Parent = parent
+	return corner
+end
+
+local function makeDraggable(frame, dragHandle)
+	local dragging = false
+	local dragStart, startPos
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- ====== Window ======
+function UILib.new(title)
+	local self = setmetatable({}, UILib)
+
+	local player = Players.LocalPlayer
+	local playerGui = player:WaitForChild("PlayerGui")
+
+	local old = playerGui:FindFirstChild("SimpleUI")
+	if old then
+		old:Destroy()
+	end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "SimpleUI"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.Parent = playerGui
+
+	local main = Instance.new("Frame")
+	main.Name = "Main"
+	main.Size = UDim2.fromOffset(320, 400)
+	main.Position = UDim2.fromScale(0.5, 0.5)
+	main.AnchorPoint = Vector2.new(0.5, 0.5)
+	main.BackgroundColor3 = THEME.Background
+	main.BorderSizePixel = 0
+	main.Parent = screenGui
+	createCorner(main, 10)
+
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.new(1, 0, 0, 40)
+	header.BackgroundColor3 = THEME.Header
+	header.BorderSizePixel = 0
+	header.Parent = main
+	createCorner(header, 10)
+
+	-- squares off the bottom of the header so it doesn't look like a pill
+	local headerFix = Instance.new("Frame")
+	headerFix.Size = UDim2.new(1, 0, 0, 10)
+	headerFix.Position = UDim2.new(0, 0, 1, -10)
+	headerFix.BackgroundColor3 = THEME.Header
+	headerFix.BorderSizePixel = 0
+	headerFix.Parent = header
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(1, -80, 1, 0)
+	titleLabel.Position = UDim2.fromOffset(12, 0)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Text = title or "UI Library"
+	titleLabel.TextColor3 = THEME.Text
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 16
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.Parent = header
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.fromOffset(30, 30)
+	closeBtn.Position = UDim2.new(1, -36, 0.5, -15)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 68)
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = THEME.Text
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 14
+	closeBtn.AutoButtonColor = false
+	closeBtn.Parent = header
+	createCorner(closeBtn, 6)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		screenGui.Enabled = not screenGui.Enabled
+	end)
+
+	makeDraggable(main, header)
+
+	local container = Instance.new("ScrollingFrame")
+	container.Name = "Container"
+	container.Size = UDim2.new(1, -20, 1, -52)
+	container.Position = UDim2.fromOffset(10, 48)
+	container.BackgroundTransparency = 1
+	container.BorderSizePixel = 0
+	container.ScrollBarThickness = 4
+	container.ScrollBarImageColor3 = THEME.Accent
+	container.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	container.CanvasSize = UDim2.new(0, 0, 0, 0)
+	container.Parent = main
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = container
+
+	self.ScreenGui = screenGui
+	self.Main = main
+	self.Container = container
+
+	return self
+end
+
+-- ====== Label (just text, useful for headers between elements) ======
+function UILib:Label(text)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 0, 24)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = THEME.SubText
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 13
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = self.Container
+	return label
+end
+
+-- ====== Button ======
+function UILib:Button(text, callback)
+	callback = callback or function() end
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 36)
+	btn.BackgroundColor3 = THEME.Element
+	btn.Text = text
+	btn.TextColor3 = THEME.Text
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 14
+	btn.AutoButtonColor = false
+	btn.Parent = self.Container
+	createCorner(btn, 6)
+
+	btn.MouseButton1Click:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.1), { BackgroundColor3 = THEME.Accent }):Play()
+		task.wait(0.1)
+		TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundColor3 = THEME.Element }):Play()
+		callback()
+	end)
+
+	return btn
+end
+
+-- ====== Toggle ======
+function UILib:Toggle(text, default, callback)
+	callback = callback or function() end
+	local state = default or false
+
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, 36)
+	holder.BackgroundColor3 = THEME.Element
+	holder.Parent = self.Container
+	createCorner(holder, 6)
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -56, 1, 0)
+	label.Position = UDim2.fromOffset(10, 0)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = THEME.Text
+	label.Font = Enum.Font.Gotham
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = holder
+
+	local switch = Instance.new("Frame")
+	switch.Size = UDim2.fromOffset(40, 22)
+	switch.Position = UDim2.new(1, -46, 0.5, -11)
+	switch.BackgroundColor3 = state and THEME.Accent or THEME.SwitchOff
+	switch.Parent = holder
+	createCorner(switch, 11)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(18, 18)
+	knob.Position = state and UDim2.fromOffset(20, 2) or UDim2.fromOffset(2, 2)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.Parent = switch
+	createCorner(knob, 9)
+
+	local click = Instance.new("TextButton")
+	click.Size = UDim2.fromScale(1, 1)
+	click.BackgroundTransparency = 1
+	click.Text = ""
+	click.Parent = holder
+
+	click.MouseButton1Click:Connect(function()
+		state = not state
+		TweenService:Create(switch, TweenInfo.new(0.15), {
+			BackgroundColor3 = state and THEME.Accent or THEME.SwitchOff,
+		}):Play()
+		TweenService:Create(knob, TweenInfo.new(0.15), {
+			Position = state and UDim2.fromOffset(20, 2) or UDim2.fromOffset(2, 2),
+		}):Play()
+		callback(state)
+	end)
+
+	return holder
+end
+
+-- ====== Textbox ======
+function UILib:Textbox(placeholder, callback)
+	callback = callback or function() end
+
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, 36)
+	holder.BackgroundColor3 = THEME.Element
+	holder.Parent = self.Container
+	createCorner(holder, 6)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -16, 1, 0)
+	box.Position = UDim2.fromOffset(8, 0)
+	box.BackgroundTransparency = 1
+	box.PlaceholderText = placeholder or "Enter text..."
+	box.Text = ""
+	box.TextColor3 = THEME.Text
+	box.PlaceholderColor3 = THEME.SubText
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 14
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.ClearTextOnFocus = false
+	box.Parent = holder
+
+	-- fires when the player taps away or presses enter
+	box.FocusLost:Connect(function(enterPressed)
+		callback(box.Text, enterPressed)
+	end)
+
+	return box
+end
+
+-- ====== Slider ======
+function UILib:Slider(text, min, max, default, callback)
+	callback = callback or function() end
+	min, max = min or 0, max or 100
+	local value = default or min
+
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, 50)
+	holder.BackgroundColor3 = THEME.Element
+	holder.Parent = self.Container
+	createCorner(holder, 6)
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -16, 0, 20)
+	label.Position = UDim2.fromOffset(8, 4)
+	label.BackgroundTransparency = 1
+	label.Text = text .. ": " .. tostring(value)
+	label.TextColor3 = THEME.Text
+	label.Font = Enum.Font.Gotham
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = holder
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(1, -16, 0, 6)
+	bar.Position = UDim2.fromOffset(8, 32)
+	bar.BackgroundColor3 = THEME.SwitchOff
+	bar.Parent = holder
+	createCorner(bar, 3)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
+	fill.BackgroundColor3 = THEME.Accent
+	fill.Parent = bar
+	createCorner(fill, 3)
+
+	-- invisible button slightly taller than the bar, makes it easier to tap on mobile
+	local dragger = Instance.new("TextButton")
+	dragger.Size = UDim2.new(1, 0, 1, 14)
+	dragger.Position = UDim2.fromOffset(0, -4)
+	dragger.BackgroundTransparency = 1
+	dragger.Text = ""
+	dragger.Parent = bar
+
+	local dragging = false
+
+	local function updateFromX(xPos)
+		local relative = math.clamp((xPos - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		value = math.floor(min + (max - min) * relative)
+		fill.Size = UDim2.new(relative, 0, 1, 0)
+		label.Text = text .. ": " .. tostring(value)
+		callback(value)
+	end
+
+	dragger.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			updateFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	return holder
+end
+
+-- ====== Dropdown ======
+-- Note: the dropdown list can get visually clipped if the menu is opened near
+-- the bottom of the window, since it lives inside a ScrollingFrame. Scroll up
+-- a bit before opening it if that happens - this is a known simple-library limitation.
+function UILib:Dropdown(title, options, default, callback)
+	callback = callback or function() end
+	options = options or {}
+	local selected = default or options[1]
+
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, 36)
+	holder.BackgroundColor3 = THEME.Element
+	holder.ZIndex = 2
+	holder.Parent = self.Container
+	createCorner(holder, 6)
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -36, 1, 0)
+	label.Position = UDim2.fromOffset(10, 0)
+	label.BackgroundTransparency = 1
+	label.Text = title .. ": " .. tostring(selected)
+	label.TextColor3 = THEME.Text
+	label.Font = Enum.Font.Gotham
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 2
+	label.Parent = holder
+
+	local arrow = Instance.new("TextLabel")
+	arrow.Size = UDim2.fromOffset(24, 24)
+	arrow.Position = UDim2.new(1, -30, 0.5, -12)
+	arrow.BackgroundTransparency = 1
+	arrow.Text = "v"
+	arrow.TextColor3 = THEME.SubText
+	arrow.Font = Enum.Font.GothamBold
+	arrow.TextSize = 12
+	arrow.ZIndex = 2
+	arrow.Parent = holder
+
+	local clickArea = Instance.new("TextButton")
+	clickArea.Size = UDim2.fromScale(1, 1)
+	clickArea.BackgroundTransparency = 1
+	clickArea.Text = ""
+	clickArea.ZIndex = 3
+	clickArea.Parent = holder
+
+	local listFrame = Instance.new("Frame")
+	listFrame.Size = UDim2.new(1, 0, 0, #options * 30)
+	listFrame.Position = UDim2.new(0, 0, 1, 4)
+	listFrame.BackgroundColor3 = THEME.Header
+	listFrame.Visible = false
+	listFrame.ZIndex = 5
+	listFrame.Parent = holder
+	createCorner(listFrame, 6)
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Parent = listFrame
+
+	local open = false
+	clickArea.MouseButton1Click:Connect(function()
+		open = not open
+		listFrame.Visible = open
+		arrow.Text = open and "^" or "v"
+	end)
+
+	for _, option in ipairs(options) do
+		local optBtn = Instance.new("TextButton")
+		optBtn.Size = UDim2.new(1, 0, 0, 30)
+		optBtn.BackgroundColor3 = THEME.Header
+		optBtn.Text = tostring(option)
+		optBtn.TextColor3 = THEME.Text
+		optBtn.Font = Enum.Font.Gotham
+		optBtn.TextSize = 13
+		optBtn.AutoButtonColor = false
+		optBtn.ZIndex = 5
+		optBtn.Parent = listFrame
+
+		optBtn.MouseButton1Click:Connect(function()
+			selected = option
+			label.Text = title .. ": " .. tostring(selected)
+			open = false
+			listFrame.Visible = false
+			arrow.Text = "v"
+			callback(selected)
+		end)
+	end
+
+	return holder
+end
+
+-- ====== Tabs ======
+-- Call Window:Tab("Name") to create a page, then add elements to the
+-- returned tab the same way you would on the Window itself, e.g.:
+--   local Page1 = Window:Tab("Main")
+--   Page1:Button("Click", function() end)
+function UILib:Tab(title)
+	-- first call: build the tab bar and shrink the default container to make room
+	if not self.TabBar then
+		self.TabBar = Instance.new("ScrollingFrame")
+		self.TabBar.Name = "TabBar"
+		self.TabBar.Size = UDim2.new(1, -20, 0, 30)
+		self.TabBar.Position = UDim2.fromOffset(10, 48)
+		self.TabBar.BackgroundTransparency = 1
+		self.TabBar.BorderSizePixel = 0
+		self.TabBar.ScrollBarThickness = 2
+		self.TabBar.ScrollingDirection = Enum.ScrollingDirection.X
+		self.TabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+		self.TabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+		self.TabBar.Parent = self.Main
+
+		local tabLayout = Instance.new("UIListLayout")
+		tabLayout.FillDirection = Enum.FillDirection.Horizontal
+		tabLayout.Padding = UDim.new(0, 6)
+		tabLayout.Parent = self.TabBar
+
+		-- push the content area down to sit below the new tab bar
+		self.Container.Position = UDim2.fromOffset(10, 84)
+		self.Container.Size = UDim2.new(1, -20, 1, -88)
+
+		self.TabButtons = {}
+	end
+
+	-- each tab gets its own scrolling container, only one is visible at a time
+	local tabContainer = Instance.new("ScrollingFrame")
+	tabContainer.Size = UDim2.fromScale(1, 1)
+	tabContainer.BackgroundTransparency = 1
+	tabContainer.BorderSizePixel = 0
+	tabContainer.ScrollBarThickness = 4
+	tabContainer.ScrollBarImageColor3 = THEME.Accent
+	tabContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	tabContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+	tabContainer.Visible = false
+	tabContainer.Parent = self.Container
+
+	local contentLayout = Instance.new("UIListLayout")
+	contentLayout.Padding = UDim.new(0, 8)
+	contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	contentLayout.Parent = tabContainer
+
+	local tabBtn = Instance.new("TextButton")
+	tabBtn.Size = UDim2.fromOffset(90, 30)
+	tabBtn.AutomaticSize = Enum.AutomaticSize.X
+	tabBtn.BackgroundColor3 = THEME.Element
+	tabBtn.Text = "  " .. title .. "  "
+	tabBtn.TextColor3 = THEME.SubText
+	tabBtn.Font = Enum.Font.GothamBold
+	tabBtn.TextSize = 13
+	tabBtn.AutoButtonColor = false
+	tabBtn.Parent = self.TabBar
+	createCorner(tabBtn, 6)
+
+	table.insert(self.TabButtons, { Button = tabBtn, Container = tabContainer })
+
+	local function selectTab()
+		for _, t in ipairs(self.TabButtons) do
+			local isThis = (t.Container == tabContainer)
+			t.Container.Visible = isThis
+			t.Button.BackgroundColor3 = isThis and THEME.Accent or THEME.Element
+			t.Button.TextColor3 = isThis and THEME.Text or THEME.SubText
+		end
+	end
+
+	tabBtn.MouseButton1Click:Connect(selectTab)
+
+	-- the first tab created shows itself automatically
+	if #self.TabButtons == 1 then
+		selectTab()
+	end
+
+	-- a Tab is just another object with the same Button/Toggle/etc methods,
+	-- pointed at its own container
+	return setmetatable({ Container = tabContainer }, UILib)
+end
+
+-- ====== Notify (toast popup) ======
+-- Call this as SimpleUI.Notify(...) with a dot, not a colon - it's not tied
+-- to any specific window, e.g.: SimpleUI.Notify("Saved", "Your settings were saved")
+function UILib.Notify(title, text, duration)
+	duration = duration or 3
+
+	local player = Players.LocalPlayer
+	local playerGui = player:WaitForChild("PlayerGui")
+
+	local notifGui = playerGui:FindFirstChild("SimpleUI_Notifications")
+	if not notifGui then
+		notifGui = Instance.new("ScreenGui")
+		notifGui.Name = "SimpleUI_Notifications"
+		notifGui.ResetOnSpawn = false
+		notifGui.IgnoreGuiInset = true
+		notifGui.Parent = playerGui
+
+		local holder = Instance.new("Frame")
+		holder.Name = "Holder"
+		holder.Size = UDim2.fromOffset(260, 400)
+		holder.Position = UDim2.new(1, -270, 1, -20)
+		holder.AnchorPoint = Vector2.new(0, 1)
+		holder.BackgroundTransparency = 1
+		holder.Parent = notifGui
+
+		local listLayout = Instance.new("UIListLayout")
+		listLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+		listLayout.Padding = UDim.new(0, 8)
+		listLayout.Parent = holder
+	end
+
+	local holder = notifGui.Holder
+
+	local toast = Instance.new("Frame")
+	toast.Size = UDim2.new(1, 0, 0, 56)
+	toast.BackgroundColor3 = THEME.Header
+	toast.BackgroundTransparency = 1
+	toast.Parent = holder
+	createCorner(toast, 8)
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(1, -16, 0, 20)
+	titleLabel.Position = UDim2.fromOffset(8, 6)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Text = title
+	titleLabel.TextColor3 = THEME.Text
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 14
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.TextTransparency = 1
+	titleLabel.Parent = toast
+
+	local textLabel = Instance.new("TextLabel")
+	textLabel.Size = UDim2.new(1, -16, 0, 24)
+	textLabel.Position = UDim2.fromOffset(8, 26)
+	textLabel.BackgroundTransparency = 1
+	textLabel.Text = text
+	textLabel.TextColor3 = THEME.SubText
+	textLabel.Font = Enum.Font.Gotham
+	textLabel.TextSize = 13
+	textLabel.TextXAlignment = Enum.TextXAlignment.Left
+	textLabel.TextWrapped = true
+	textLabel.TextTransparency = 1
+	textLabel.Parent = toast
+
+	TweenService:Create(toast, TweenInfo.new(0.25), { BackgroundTransparency = 0 }):Play()
+	TweenService:Create(titleLabel, TweenInfo.new(0.25), { TextTransparency = 0 }):Play()
+	TweenService:Create(textLabel, TweenInfo.new(0.25), { TextTransparency = 0 }):Play()
+
+	task.delay(duration, function()
+		TweenService:Create(toast, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(titleLabel, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+		local fadeOut = TweenService:Create(textLabel, TweenInfo.new(0.25), { TextTransparency = 1 })
+		fadeOut:Play()
+		fadeOut.Completed:Wait()
+		toast:Destroy()
+	end)
+end
+
+return UILib
